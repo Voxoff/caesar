@@ -1,0 +1,134 @@
+NAME THAT LLM: PLAN TO BEAT THE PUBLIC NOTEBOOK
+Written 2026-11-27. Final submission deadline: 13 Jan 2027. 5 submissions a day.
+
+----------------------------------------------------------------------
+GOAL
+----------------------------------------------------------------------
+Beat the best public notebook clearly on the PRIVATE leaderboard, which decides the final
+ranking. On 27 Nov, public notebooks score 0.729 on the public leaderboard and the top team 0.813.
+
+----------------------------------------------------------------------
+THE IDEA
+----------------------------------------------------------------------
+The public notebook (cloned here as stack.ipynb) is a stack of three parts:
+- Six "readers". Five are LoRA fine-tunes of Qwen3-14B (two of them), Qwen3-8B, Llama-3.1-8B
+  and Qwen2.5-14B, mostly cut to their first 24-27 layers, reading at most 384 tokens. The sixth
+  is a DeBERTa model. Blend weights run from 1.0 to 3.0, and the Qwen3-14B readers weigh most.
+- A GLM stage: how likely GLM-5.3 and GLM-5.3-Flash find each word of a passage. These are
+  open-weights models, run as 3-bit GGUF files with llama.cpp. The stage runs in the last ~1.8 h
+  and reaches at most 40% of the test passages (--max-cover 0.40) before the 9-hour limit.
+- Post-processing: class balancing (Sinkhorn, strength 0.30), "sibling odds" between close
+  relatives, and three typographic vetoes.
+It is built from 27 public datasets, 10 notebook outputs and 9 models, all owned by other people,
+and it uses the whole 9 hours. Its last gain, 0.724 -> 0.729, came from changing two GLM-stage
+arguments. That is inside the leaderboard's +-0.012 run-to-run noise.
+
+We won't rebuild it. We use it as the base and add what it lacks: training compute (our A100).
+We train readers stronger than its own and swap them in for its weakest readers. The time saved
+lets the GLM stage reach more passages.
+
+----------------------------------------------------------------------
+TWO TRACKS, TWO WORKTREES
+----------------------------------------------------------------------
+A. Readers (A100). Branch name-that-llm, main worktree:
+   /Users/guytabennett-jones/code/fac/ml-hub/caesar
+   Train and measure our models with honest cross-validation (CV): GroupKFold by prompt,
+   splits 0 and 1. The brief for rounds 3-4 is workshop/rounds_3_4_brief.txt (not committed yet).
+B. Stack (Kaggle). Branch public-stack, this worktree, folder public_stack/:
+   /Users/guytabennett-jones/code/fac/ml-hub/caesar-public-stack
+   The cloned notebook, our changes to it, and every submission.
+
+----------------------------------------------------------------------
+STEPS
+----------------------------------------------------------------------
+1. Get on the board (this week; track B; 2-3 submissions)
+   a. Push stack.ipynb unchanged as our private notebook and submit it. This proves our
+      submission path works and gives our baseline (expect 0.72-0.73).
+   b. Submit one of our own models alone, from a small separate notebook: ModernBERT trained on
+      all official passages + the whole Open Pool. That's about 15 min on the A100; save the
+      weights and upload them as a private Kaggle dataset. Its CV is 0.53 on splits 0-1 (0.57 on
+      split 0 with class balancing). The gap between its CV and its leaderboard score tells us
+      how to read every later CV number.
+   c. Optional: submit (b) both with and without class balancing. This tests on the leaderboard
+      whether the hidden test has all 18 models equally often, as train does.
+
+2. Make readers better than theirs (track A; A100)
+   a. Rounds 3-4 (brief ready, about 5 h): the best way for the model to read a passage
+      (Qwen3-4B), and the best data recipe (ModernBERT).
+   b. Round 3.5 (optional, about 5 h): a ~27-32B model at 4-bit (Qwen3.8-27B or Qwen2.5-32B)
+      with round 2's settings, on splits 0-1. Keep it only if it beats the 14B by 0.03 or more on
+      both splits and fits Kaggle (4-bit, layers cut).
+   c. Round 5 (about 8-10 h): the chosen model (the 14B unless 3.5 wins), with round 3's way of
+      reading and round 4's data. Grow the data from 2k to 5k per model, then the whole pool.
+      Stop when a step adds less than 0.01.
+   d. Final fit: train on all official passages + the data recipe and save the adapter. Kaggle's
+      T4s have no bf16, so check on the A100 that fp16 and 4-bit inference agree with bf16
+      within 0.01, and time it.
+   Our readers' blend weights and the class balancing strength are tuned on our CV, never on
+   the leaderboard.
+
+3. Time the public stack (track B; Kaggle GPU quota; no submissions)
+   Run stack.ipynb in an interactive Kaggle session on a stand-in test of ~4,000 train passages.
+   Record the minutes for each stage: each reader and the GLM stage. Ignore the accuracy, because
+   their readers trained on those passages. This tells us how much time each swap frees.
+   Normal commits take a fast path (FAST_COMMIT) that skips the heavy work, so they don't show
+   these timings. The stand-in run may need FAST_COMMIT forced off.
+
+4. Swap our readers in (track B; 1-2 submissions per change)
+   - Upload our adapters to a private Kaggle dataset and add it to kernel-metadata.json.
+   - Simplest way in: their infer.py already takes outside logits (--comp_path, --comp_w, now
+     0.0). Check that the cloned version still has this hook.
+   - Replace their weakest readers (lowest weight per minute, from step 3) with ours. Keep the
+     total under ~8.5 h.
+   - Give the saved time to the GLM stage: raise --max-cover above 0.40.
+   - Make one change per submission. Identical code moves +-0.012 on the leaderboard, so believe
+     a gain only at +0.02 or more, or when two submissions agree.
+
+5. Choose the final two submissions (January)
+   Kaggle scores the 2 we pick on the private leaderboard. Pick:
+   (1) the best version whose changes are backed by CV or by repeated submissions;
+   (2) a safer one: the public stack plus only our best reader.
+   Never pick by public leaderboard score alone. The public leaderboard covers only part of
+   the test, and the public forks are tuned to it.
+
+6. Later, if there's budget: more data that matches the test
+   The host allows self-generated data at reasonable cost (discussion 752084). New passages from
+   new prompts, generated through the 18 models' APIs, would give two things:
+   (a) more training data;
+   (b) a clean test set that no model has seen, including the public readers, so the whole
+       stack could be measured.
+   It needs API access to all 18 models, with generation settings that match the competition's
+   (see the Open Pool's gen_route and gen_reasoning columns). Decide after step 4.
+
+----------------------------------------------------------------------
+RISKS
+----------------------------------------------------------------------
+- The stack loads its 27 datasets, 10 notebook outputs and 9 models at their latest versions.
+  If one changes or disappears, our submission breaks. Before January, copy the ones we rely
+  on into our own private datasets (check each licence).
+- A run over 9 hours fails the submission, so keep a margin.
+- Kaggle's weekly GPU quota limits test runs like step 3's. Plan them.
+- Our readers must load offline, from our own private datasets, on the Docker image pinned in
+  kernel-metadata.json.
+
+----------------------------------------------------------------------
+FILES HERE (public_stack/)
+----------------------------------------------------------------------
+- stack.ipynb: "0.729 | The Model Lineup" by areebbb, kaggle.com/code/areebbb/0-729-the-model-lineup,
+  pulled 2026-11-27, outputs stripped. Per its own notes, it is lightningv08's 0.724 notebook
+  (V52) with --hybrid-alpha 0.45 and --max-cover 0.40. The first commit on this branch holds the
+  unchanged code, so git diff shows our changes. Credit the original authors in anything we publish.
+- kernel-metadata.original.json: its Kaggle metadata, as pulled.
+- kernel-metadata.json: the same inputs and machine (2x T4, internet off), set up as our private
+  notebook voxoff/ntl-public-stack.
+- PLAN.txt: this file.
+
+----------------------------------------------------------------------
+COMMANDS (from this worktree's root)
+----------------------------------------------------------------------
+Ask the user before every push or submit. Both show up on Kaggle, and submissions are limited
+to 5 a day.
+  Push a new version:  uvx --with six kaggle kernels push -p public_stack
+  Check its run:       uvx --with six kaggle kernels status voxoff/ntl-public-stack
+  Submit version N:    uvx --with six kaggle competitions submit name-that-llm -k voxoff/ntl-public-stack -v N -f submission.parquet -m "<what changed>"
+  Our scores:          uvx --with six kaggle competitions submissions name-that-llm
